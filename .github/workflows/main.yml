@@ -1,12 +1,47 @@
+name: SSH-RDP-Ubuntu
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ssh-rdp-ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3600
+
+    steps:
+      - name: Install and Configure SSH + xrdp
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+
+          sudo apt-get update -y
+          sudo apt-get install -y openssh-server xfce4 xfce4-goodies xrdp dbus-x11 ufw
+
+          # Pare-feu : SSH (22) et RDP (3389)
+          sudo ufw allow 22/tcp || true
+          sudo ufw allow 3389/tcp || true
+
+          # SSH : autoriser mot de passe (test rapide) et clés
+          sudo sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication yes/' /etc/ssh/sshd_config
+          sudo sed -i 's/^#\?PubkeyAuthentication .*/PubkeyAuthentication yes/' /etc/ssh/sshd_config
+          sudo systemctl enable --now ssh
+          sudo systemctl restart ssh
+
+          # RDP (xrdp) : session XFCE4
+          echo "startxfce4" | sudo tee /etc/skel/.xsession >/dev/null
+          if ! grep -q "startxfce4" /etc/xrdp/startwm.sh; then
+            printf '#!/bin/sh\nexec startxfce4\n' | sudo tee /etc/xrdp/startwm.sh >/dev/null
+            sudo chmod +x /etc/xrdp/startwm.sh
+          fi
+          sudo systemctl enable --now xrdp
+          sudo systemctl restart xrdp
+
       - name: Create Access User
         run: |
           set -euo pipefail
 
           ACCESS_USER="remoteuser"
-          ACCESS_PASS=$(LC_ALL=C tr -dc 'A-Za-z0-9!@#%^&*()-_=+' < /dev/urandom | fold -w 20 | head -n 1 || true)
-          if [ -z "$ACCESS_PASS" ]; then
-            ACCESS_PASS=$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 20)
-          fi
+          ACCESS_PASS=$(tr -dc 'A-Za-z0-9!@#%^&*()-_=+' < /dev/urandom | head -c 20)
 
           if ! id "$ACCESS_USER" >/dev/null 2>&1; then
             sudo useradd -m -s /bin/bash "$ACCESS_USER"
@@ -29,3 +64,58 @@
           echo "ACCESS_CREDS=User: ${ACCESS_USER} | Password: ${ACCESS_PASS}" >> "$GITHUB_ENV"
         env:
           SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+
+      - name: Install Tailscale
+        run: |
+          set -euo pipefail
+          curl -fsSL https://tailscale.com/install.sh | sh
+          sudo systemctl enable --now tailscaled
+
+      - name: Establish Tailscale Connection
+        run: |
+          set -euo pipefail
+
+          sudo tailscale up \
+            --authkey="${{ secrets.TAILSCALE_AUTH_KEY }}" \
+            --hostname="gh-ubuntu-${GITHUB_RUN_ID}"
+
+          TS_IP=""
+          for i in $(seq 1 10); do
+            TS_IP=$(tailscale ip -4 2>/dev/null | head -n 1 | tr -d '[:space:]' || true)
+            if [ -n "$TS_IP" ]; then
+              break
+            fi
+            sleep 5
+          done
+
+          if [ -z "$TS_IP" ]; then
+            echo "Tailscale IP not assigned. Exiting." >&2
+            exit 1
+          fi
+
+          echo "TAILSCALE_IP=$TS_IP" >> "$GITHUB_ENV"
+
+      - name: Verify SSH and RDP Accessibility
+        run: |
+          set -euo pipefail
+          echo "Tailscale IP: $TAILSCALE_IP"
+          timeout 10 bash -c "</dev/tcp/${TAILSCALE_IP}/22"
+          echo "SSH (22) OK"
+          timeout 10 bash -c "</dev/tcp/${TAILSCALE_IP}/3389"
+          echo "RDP (3389) OK"
+
+      - name: Maintain Connection
+        run: |
+          echo ""
+          echo "=== SSH + RDP ACCESS (UBUNTU) ==="
+          echo "Address: $TAILSCALE_IP"
+          echo "SSH:     ssh ${ACCESS_USER}@${TAILSCALE_IP}"
+          echo "RDP:     ${TAILSCALE_IP}:3389"
+          echo "$ACCESS_CREDS"
+          echo "================================="
+          echo ""
+
+          while true; do
+            echo "[$(date -u '+%Y-%m-%d %H:%M:%S UTC')] SSH & RDP Active - Cancel workflow to terminate"
+            sleep 300
+          done
