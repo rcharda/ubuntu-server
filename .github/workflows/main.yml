@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
 
           ACCESS_USER="remoteuser"
-          ACCESS_PASS=$(tr -dc 'A-Za-z0-9!@#%^&*()-_=+' < /dev/urandom | head -c 20)
+          ACCESS_PASS=$(python3 -c 'import secrets, string; alphabet = string.ascii_letters + string.digits + "!@#%^&*()-_=+"; print("".join(secrets.choice(alphabet) for _ in range(20)))')
 
           if ! id "$ACCESS_USER" >/dev/null 2>&1; then
             sudo useradd -m -s /bin/bash "$ACCESS_USER"
@@ -60,8 +60,10 @@ jobs:
             sudo chown -R "${ACCESS_USER}:${ACCESS_USER}" "/home/${ACCESS_USER}/.ssh"
           fi
 
-          echo "ACCESS_USER=$ACCESS_USER" >> "$GITHUB_ENV"
-          echo "ACCESS_CREDS=User: ${ACCESS_USER} | Password: ${ACCESS_PASS}" >> "$GITHUB_ENV"
+          {
+            echo "ACCESS_USER=$ACCESS_USER"
+            echo "ACCESS_CREDS=User: ${ACCESS_USER} | Password: ${ACCESS_PASS}"
+          } >> "$GITHUB_ENV"
         env:
           SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
 
