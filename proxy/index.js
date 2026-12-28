@@ -48,6 +48,7 @@ const cache = new NodeCache();
 
 // Derriere le load balancer HTTPS : les liens generes restent en https
 app.set('trust proxy', true);
+require('./paquet')(app);
 
 const ACCESS_KEY = process.env.ACCESS_KEY || '';
 const SIGN_SECRET = crypto.randomBytes(32);
