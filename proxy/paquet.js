@@ -3,6 +3,7 @@
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
 
 function entree(nom, data) {
+    if (Buffer.byteLength(nom) > 100) throw new Error('Nom de fichier trop long : ' + nom);
     const h = Buffer.alloc(512);
     h.write(nom, 0);
     h.write('0000644\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
@@ -20,7 +21,9 @@ module.exports = function (app) {
             const start = fs.existsSync('/usr/local/bin/start.sh') ? '/usr/local/bin/start.sh' : ici('../start.sh');
             const docker = fs.existsSync(ici('Dockerfile')) ? ici('Dockerfile') : ici('../Dockerfile');
             const fichiers = [['Dockerfile', docker], ['start.sh', start]].concat(
-                ['index.js', 'package.json', 'paquet.js', 'installateur.sh'].map((f) => ['proxy/' + f, ici(f)]));
+                fs.readFileSync(ici('.fichiers'), 'utf8').split('\n')
+                    .filter((f) => f && f !== 'Dockerfile' && f !== 'package-lock.json')
+                    .map((f) => ['proxy/' + f, ici(f)]));
             const tar = Buffer.concat(fichiers.map(([n, f]) => entree(n, fs.readFileSync(f))).concat(Buffer.alloc(1024)));
             const b64 = zlib.gzipSync(tar).toString('base64').replace(/.{76}/g, '$&\n');
             res.setHeader('Content-Type', 'application/octet-stream');
